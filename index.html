@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>T-Shirt Designer</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 0; 
+            padding: 0; 
+            background: #f5f5f5; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            justify-content: center; 
+            min-height: 100vh; 
+        }
+        #designer-container { 
+            width: 100%; 
+            max-width: 800px; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            padding: 10px; 
+            box-sizing: border-box; 
+        }
+        #tools { 
+            margin-bottom: 10px; 
+            text-align: center; 
+            width: 100%; 
+        }
+        #tools button { 
+            margin: 5px; 
+            padding: 8px; 
+            background: #007bff; 
+            color: white; 
+            border: none; 
+            border-radius: 4px; 
+            cursor: pointer; 
+            font-size: 16px; 
+            width: 40px; 
+            height: 40px; 
+            display: inline-flex; 
+            align-items: center; 
+            justify-content: center; 
+        }
+        #tools button:hover { 
+            background: #0056b3; 
+        }
+        #tools button:disabled { 
+            background: #ccc; 
+            cursor: not-allowed; 
+        }
+        #tshirt-canvas { 
+            border: 2px solid #ddd; 
+            background: white; 
+            display: block; 
+            margin: 0 auto 10px; 
+        }
+        #color-picker, #tshirt-color-picker { 
+            margin: 5px; 
+            width: 40px; 
+            height: 40px; 
+        }
+        #info { 
+            font-size: 12px; 
+            color: #666; 
+            margin-top: 10px; 
+            text-align: center; 
+        }
+        #loading { 
+            text-align: center; 
+            color: #007bff; 
+        }
+        #error { 
+            text-align: center; 
+            color: red; 
+            margin: 10px 0; 
+        }
+        #retry-btn { 
+            background: #28a745; 
+            margin: 5px; 
+            width: auto; 
+            padding: 8px 12px; 
+        }
+        @media (max-width: 600px) { 
+            #tools button { 
+                display: block; 
+                margin: 5px auto; 
+                width: 40px; 
+            }
+            #color-picker, #tshirt-color-picker { 
+                width: 40px; 
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="designer-container">
+        <div id="tools">
+            <input type="color" id="tshirt-color-picker" value="#ffffff" title="T-Shirt Color">
+            <input type="color" id="color-picker" value="#000000" title="Text/Image Color">
+            <button id="add-text" type="button" disabled title="Add Text"><i class="fas fa-font"></i></button>
+            <button id="upload-image" type="button" disabled title="Upload Image"><i class="fas fa-image"></i></button>
+            <button id="undo" type="button" disabled title="Undo"><i class="fas fa-undo"></i></button>
+            <button id="redo" type="button" disabled title="Redo"><i class="fas fa-redo"></i></button>
+            <button id="clear-canvas" type="button" disabled title="Clear All"><i class="fas fa-trash"></i></button>
+            <button id="save-design" type="button" disabled title="Save Design"><i class="fas fa-save"></i></button>
+            <button id="export-png" type="button" disabled title="Export PNG"><i class="fas fa-download"></i></button>
+        </div>
+        <div id="loading">Loading Fabric.js library (v6.0.2)...</div>
+        <div id="error" style="display: none;"></div>
+        <button id="retry-btn" type="button" style="display: none;" onclick="loadFabric()">Retry Loading Library</button>
+        <canvas id="tshirt-canvas" style="display: none;"></canvas>
+        <div id="info" style="display: none;">Drag, resize, or rotate elements on the canvas. Design within the print-safe area (dotted lines will guide you).</div>
+    </div>
+
+    <script>
+        let canvas;
+        let safeArea;
+        let tshirtLoaded = false;
+        let tshirtImage = null;
+        let fallbackShapes = [];
+        let history = [];
+        let historyIndex = -1;
+        let isProgrammaticChange = false;
+
+        // Load Fabric.js with fallback
+        function loadFabric() {
+            const loadingEl = document.getElementById('loading');
+            const errorEl = document.getElementById('error');
+            const retryBtn = document.getElementById('retry-btn');
+            const canvasEl = document.getElementById('tshirt-canvas');
+            const infoEl = document.getElementById('info');
+            const toolsBtns = document.querySelectorAll('#tools button:not(#retry-btn)');
+
+            loadingEl.innerText = 'Loading Fabric.js v6.0.2 from jsDelivr...';
+            errorEl.style.display = 'none';
+            retryBtn.style.display = 'none';
+
+            const primaryScript = document.createElement('script');
+            primaryScript.src = 'https://cdn.jsdelivr.net/npm/fabric@6.0.2/dist/fabric.min.js';
+            primaryScript.onload = function() {
+                if (typeof fabric !== 'undefined') {
+                    console.log('Fabric.js v6.0.2 loaded from jsDelivr.');
+                    initDesigner();
+                    return;
+                }
+                loadFallback();
+            };
+            primaryScript.onerror = function() {
+                console.error('jsDelivr v6.0.2 failed. Trying fallback.');
+                loadFallback();
+            };
+            document.head.appendChild(primaryScript);
+
+            function loadFallback() {
+                loadingEl.innerText = 'Trying fallback Fabric.js v5.3.1...';
+                const fallbackScript = document.createElement('script');
+                fallbackScript.src = 'https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js';
+                fallbackScript.onload = function() {
+                    if (typeof fabric !== 'undefined') {
+                        console.log('Fabric.js v5.3.1 loaded from cdnjs.');
+                        initDesigner();
+                        return;
+                    }
+                    showError('Both versions failed to load. Check network or Wix settings.');
+                };
+                fallbackScript.onerror = function() {
+                    showError('Fallback also failed. Possible Wix iframe restriction.');
+                };
+                document.head.appendChild(fallbackScript);
+            }
+
+            function showError(msg) {
+                loadingEl.style.display = 'none';
+                errorEl.innerText = msg + ' (Check console for details.)';
+                errorEl.style.display = 'block';
+                retryBtn.style.display = 'inline-block';
+                console.error('Fabric.js load failed:', msg);
+            }
+
+            function initDesigner() {
+                loadingEl.style.display = 'none';
+                canvasEl.style.display = 'block';
+                infoEl.style.display = 'block';
+                toolsBtns.forEach(btn => btn.disabled = false);
+                console.log('Initializing T-Shirt Designer...');
+                initializeCanvas();
+            }
+        }
+
+        // Initialize canvas and features
+        function initializeCanvas() {
+            try {
+                // Set canvas to 80% of viewport, max 800x1000px
+                const canvasWidth = Math.min(window.innerWidth * 0.8, 800);
+                const canvasHeight = Math.min((window.innerHeight - 100) * 0.8, 1000);
+                canvas = new fabric.Canvas('tshirt-canvas', {
+                    width: canvasWidth,
+                    height: canvasHeight,
+                    backgroundColor: 'white'
+                });
+                console.log(`Canvas resized to: ${canvasWidth}x${canvasHeight}`);
+
+                // Load custom T-shirt image (replace with Wix-hosted URL)
+                const customTshirtUrl = 'tshirt.png'; // CHANGE TO: 'https://static.wixstatic.com/media/.../tshirt.png'
+                console.log('Trying custom T-shirt image:', customTshirtUrl);
+
+                fabric.Image.fromURL(customTshirtUrl, function(img) {
+                    const scaleX = canvas.width / img.width;
+                    const scaleY = canvas.height / img.height;
+                    const scale = Math.max(scaleX, scaleY);
+                    img.scale(scale);
+                    img.set({
+                        left: (canvas.width - img.width * scale) / 2,
+                        top: (canvas.height - img.height * scale) / 2,
+                        selectable: false
+                    });
+                    canvas.add(img);
+                    tshirtImage = img;
+                    tshirtLoaded = true;
+                    console.log(`Custom tshirt.png scaled to full canvas: ${canvas.width}x${canvas.height}`);
+                    canvas.renderAll();
+                    saveState();
+                }, { crossOrigin: 'anonymous' }, function() {
+                    console.error('Custom tshirt.png failed. Trying fallback image.');
+                    loadFallbackImage();
+                });
+
+                function loadFallbackImage() {
+                    const fallbackUrl = 'https://static.vecteezy.com/system/resources/previews/002/249/380/non_2x/white-t-shirt-mockup-png.png';
+                    console.log('Loading fallback T-shirt:', fallbackUrl);
+                    fabric.Image.fromURL(fallbackUrl, function(img) {
+                        const scaleX = canvas.width / img.width;
+                        const scaleY = canvas.height / img.height;
+                        const scale = Math.max(scaleX, scaleY);
+                        img.scale(scale);
+                        img.set({
+                            left: (canvas.width - img.width * scale) / 2,
+                            top: (canvas.height - img.height * scale) / 2,
+                            selectable: false
+                        });
+                        canvas.add(img);
+                        tshirtImage = img;
+                        tshirtLoaded = true;
+                        console.log(`Fallback T-shirt scaled to full canvas: ${canvas.width}x${canvas.height}`);
+                        canvas.renderAll();
+                        saveState();
+                    }, { crossOrigin: 'anonymous' }, function() {
+                        console.error('Fallback image failed. Drawing shape.');
+                        drawFallbackTshirt();
+                    });
+                }
+
+                function drawFallbackTshirt() {
+                    const shirtBody = new fabric.Rect({
+                        left: 0,
+                        top: 0,
+                        width: canvas.width,
+                        height: canvas.height * 0.7,
+                        fill: '#f8f8f8',
+                        stroke: '#ddd',
+                        strokeWidth: 2,
+                        selectable: false,
+                        rx: 10,
+                        ry: 10
+                    });
+                    const leftSleeve = new fabric.Rect({
+                        left: 0,
+                        top: canvas.height * 0.2,
+                        width: canvas.width * 0.2,
+                        height: canvas.height * 0.3,
+                        fill: '#f8f8f8',
+                        stroke: '#ddd',
+                        strokeWidth: 2,
+                        selectable: false,
+                        rx: 5
+                    });
+                    const rightSleeve = new fabric.Rect({
+                        left: canvas.width * 0.8,
+                        top: canvas.height * 0.2,
+                        width: canvas.width * 0.2,
+                        height: canvas.height * 0.3,
+                        fill: '#f8f8f8',
+                        stroke: '#ddd',
+                        strokeWidth: 2,
+                        selectable: false,
+                        rx: 5
+                    });
+                    const neck = new fabric.Path(`M${canvas.width * 0.3} ${canvas.height * 0.1} Q${canvas.width * 0.5} ${canvas.height * 0.05} ${canvas.width * 0.7} ${canvas.height * 0.1} L${canvas.width * 0.7} ${canvas.height * 0.15} L${canvas.width * 0.3} ${canvas.height * 0.15} Z`, {
+                        fill: '#f8f8f8',
+                        stroke: '#ddd',
+                        strokeWidth: 2,
+                        selectable: false
+                    });
+                    canvas.add(shirtBody, leftSleeve, rightSleeve, neck);
+                    fallbackShapes = [shirtBody, leftSleeve, rightSleeve, neck];
+                    console.log(`Fallback T-shirt shape drawn, filling canvas: ${canvas.width}x${canvas.height}`);
+                    canvas.renderAll();
+                    saveState();
+                }
+
+                // T-shirt color picker
+                const tshirtColorPicker = document.getElementById('tshirt-color-picker');
+                tshirtColorPicker.addEventListener('change', function() {
+                    const color = this.value;
+                    console.log('T-shirt color changed to:', color);
+                    if (tshirtImage) {
+                        tshirtImage.filters = [new fabric.Image.filters.BlendColor({
+                            color: color,
+                            mode: 'tint',
+                            alpha: 0.8
+                        })];
+                        tshirtImage.applyFilters();
+                    } else if (fallbackShapes.length > 0) {
+                        fallbackShapes.forEach(shape => shape.set({ fill: color }));
+                    }
+                    canvas.renderAll();
+                    saveState();
+                });
+
+                // Text/Image color picker
+                const colorPicker = document.getElementById('color-picker');
+                colorPicker.addEventListener('change', function() {
+                    if (canvas.getActiveObject()) {
+                        canvas.getActiveObject().set('fill', this.value);
+                        canvas.renderAll();
+                        saveState();
+                    }
+                });
+
+                // Add Text
+                document.getElementById('add-text').addEventListener('click', function() {
+                    console.log('Add Text clicked.');
+                    const text = new fabric.IText('Your Text Here', {
+                        left: canvas.width * 0.3,
+                        top: canvas.height * 0.3,
+                        fontFamily: 'Arial',
+                        fontSize: 24,
+                        fill: colorPicker.value,
+                        editable: true
+                    });
+                    canvas.add(text);
+                    canvas.setActiveObject(text);
+                    canvas.renderAll();
+                    saveState();
+                });
+
+                // Upload Image (scaled to 80% of canvas)
+                document.getElementById('upload-image').addEventListener('click', function() {
+                    console.log('Upload Image clicked.');
+                    const input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = 'image/*';
+                    input.onchange = function(e) {
+                        const file = e.target.files[0];
+                        if (file) {
+                            const reader = new FileReader();
+                            reader.onload = function(event) {
+                                fabric.Image.fromURL(event.target.result, function(img) {
+                                    const targetWidth = canvas.width * 0.8;
+                                    const scale = targetWidth / img.width;
+                                    img.scale(scale);
+                                    img.set({
+                                        left: (canvas.width - img.width * scale) / 2,
+                                        top: (canvas.height - img.height * scale) / 2
+                                    });
+                                    console.log(`Uploaded image scaled to ${targetWidth}px width (80% of canvas).`);
+                                    canvas.add(img);
+                                    canvas.setActiveObject(img);
+                                    canvas.renderAll();
+                                    saveState();
+                                });
+                            };
+                            reader.readAsDataURL(file);
+                        }
+                    };
+                    input.click();
+                });
+
+                // Clear Canvas
+                document.getElementById('clear-canvas').addEventListener('click', function() {
+                    console.log('Clear Canvas clicked.');
+                    canvas.getObjects().forEach(obj => {
+                        if (obj.selectable && obj !== safeArea) {
+                            canvas.remove(obj);
+                        }
+                    });
+                    canvas.renderAll();
+                    saveState();
+                });
+
+                // Save Design
+                document.getElementById('save-design').addEventListener('click', function() {
+                    console.log('Save Design clicked.');
+                    const designJSON = JSON.stringify(canvas.toJSON(['customProperty']));
+                    const designPNG = canvas.toDataURL({ format: 'png', quality: 1.0 });
+
+                    window.parent.postMessage({
+                        type: 'saveTshirtDesign',
+                        designData: designJSON,
+                        previewImage: designPNG,
+                        productId: 'your-tshirt-product-id'
+                    }, '*');
+
+                    alert('Design saved! Added to cart preview.');
+                });
+
+                // Export PNG
+                document.getElementById('export-png').addEventListener('click', function() {
+                    console.log('Export PNG clicked.');
+                    const dataURL = canvas.toDataURL({ format: 'png', quality: 1.0 });
+                    const link = document.createElement('a');
+                    link.download = 'custom-tshirt.png';
+                    link.href = dataURL;
+                    link.click();
+                });
+
+                // Undo/Redo
+                function saveState() {
+                    if (isProgrammaticChange) return;
+                    const state = JSON.stringify(canvas.toJSON(['customProperty']));
+                    history = history.slice(0, historyIndex + 1);
+                    history.push(state);
+                    historyIndex++;
+                    updateUndoRedoButtons();
+                    console.log('Canvas state saved. History length:', history.length, 'Index:', historyIndex);
+                }
+
+                function updateUndoRedoButtons() {
+                    document.getElementById('undo').disabled = historyIndex <= 0;
+                    document.getElementById('redo').disabled = historyIndex >= history.length - 1;
+                }
+
+                document.getElementById('undo').addEventListener('click', function() {
+                    if (historyIndex > 0) {
+                        isProgrammaticChange = true;
+                        historyIndex--;
+                        canvas.loadFromJSON(history[historyIndex], function() {
+                            tshirtImage = canvas.getObjects().find(obj => !obj.selectable && obj.type === 'image');
+                            fallbackShapes = canvas.getObjects().filter(obj => !obj.selectable && obj.type !== 'image');
+                            canvas.renderAll();
+                            isProgrammaticChange = false;
+                            updateUndoRedoButtons();
+                            console.log('Undo applied. History index:', historyIndex);
+                        });
+                    }
+                });
+
+                document.getElementById('redo').addEventListener('click', function() {
+                    if (historyIndex < history.length - 1) {
+                        isProgrammaticChange = true;
+                        historyIndex++;
+                        canvas.loadFromJSON(history[historyIndex], function() {
+                            tshirtImage = canvas.getObjects().find(obj => !obj.selectable && obj.type === 'image');
+                            fallbackShapes = canvas.getObjects().filter(obj => !obj.selectable && obj.type !== 'image');
+                            canvas.renderAll();
+                            isProgrammaticChange = false;
+                            updateUndoRedoButtons();
+                            console.log('Redo applied. History index:', historyIndex);
+                        });
+                    }
+                });
+
+                // Track canvas changes for undo/redo
+                canvas.on('object:added', saveState);
+                canvas.on('object:modified', saveState);
+                canvas.on('object:removed', saveState);
+
+                // Selection log
+                canvas.on('selection:created', function() {
+                    const active = canvas.getActiveObject();
+                    if (active) console.log('Selected:', active.type);
+                });
+
+                // Responsive resize
+                function makeResponsive() {
+                    if (!canvas) return;
+                    const newWidth = Math.min(window.innerWidth * 0.8, 800);
+                    const newHeight = Math.min((window.innerHeight - 100) * 0.8, 1000);
+                    canvas.setWidth(newWidth);
+                    canvas.setHeight(newHeight);
+                    if (safeArea) {
+                        safeArea.set({
+                            left: newWidth * 0.1,
+                            top: newHeight * 0.1,
+                            width: newWidth * 0.8,
+                            height: newHeight * 0.8
+                        });
+                    }
+                    if (tshirtLoaded && tshirtImage) {
+                        const scaleX = newWidth / tshirtImage.width;
+                        const scaleY = newHeight / tshirtImage.height;
+                        const scale = Math.max(scaleX, scaleY);
+                        tshirtImage.scale(scale);
+                        tshirtImage.set({
+                            left: (newWidth - tshirtImage.width * scale) / 2,
+                            top: (newHeight - tshirtImage.height * scale) / 2
+                        });
+                        console.log(`T-shirt image re-scaled to full canvas: ${newWidth}x${newHeight}`);
+                    } else if (fallbackShapes.length > 0) {
+                        canvas.remove(...fallbackShapes);
+                        fallbackShapes = [];
+                        drawFallbackTshirt();
+                    }
+                    canvas.renderAll();
+                }
+                window.addEventListener('resize', makeResponsive);
+                makeResponsive();
+
+                // Print-safe area
+                safeArea = new fabric.Rect({
+                    left: canvas.width * 0.1,
+                    top: canvas.height * 0.1,
+                    width: canvas.width * 0.8,
+                    height: canvas.height * 0.8,
+                    stroke: 'red',
+                    strokeDashArray: [5, 5],
+                    strokeWidth: 1,
+                    fill: 'transparent',
+                    selectable: false
+                });
+                canvas.add(safeArea);
+                saveState();
+
+                console.log('T-Shirt Designer fully initialized.');
+
+            } catch (error) {
+                console.error('Init error:', error);
+                document.getElementById('error').innerText = 'Canvas init failed: ' + error.message;
+                document.getElementById('error').style.display = 'block';
+            }
+        }
+
+        // Start loading
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', loadFabric);
+        } else {
+            loadFabric();
+        }
+    </script>
+</body>
+</html>
